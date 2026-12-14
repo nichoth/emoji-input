@@ -1,7 +1,8 @@
 /**
  * <emoji-input>
  *
- * Wrap a <textarea> or <input>. When the user types `:` followed by
+ * Wrap a text field: a <textarea>, an <input>, or any element with the
+ * textarea selection API. When the user types `:` followed by
  * two or more characters, a popover opens at the caret with matching
  * emoji. Arrow keys move, Enter/Tab insert, Escape closes.
  *
@@ -24,16 +25,22 @@
 
 import { DEFAULT_EMOJIS, type EmojiEntry } from './data.js'
 import { search } from './search.js'
-import { placePopover } from './placement.js'
+import { placePopover, type AnchorRect } from './placement.js'
+import {
+    isTextField,
+    whenTextField,
+    insertText,
+    type TextField,
+} from './text-field.js'
 export { EmojiPicker } from './picker.js'
 export { EmojiButton } from './button.js'
 export { DEFAULT_EMOJIS, type EmojiEntry } from './data.js'
+export { isTextField, type TextField } from './text-field.js'
 export type EmojiSelectDetail = {
     emoji:EmojiEntry;
     query:string;
 }
 
-type Field = HTMLTextAreaElement|HTMLInputElement
 const TRIGGER = /:([a-z0-9_+-]*)$/i
 
 // ---------------------------------------------------------------------
@@ -52,8 +59,6 @@ const MIRROR_PROPS = [
     'letterSpacing', 'wordSpacing', 'tabSize', 'whiteSpace',
     'wordWrap', 'wordBreak',
 ] as const
-
-interface CaretRect { top:number; left:number; height:number }
 
 const Base = typeof HTMLElement !== 'undefined' ?
     HTMLElement :
@@ -133,13 +138,17 @@ export class EmojiInput extends Base {
     declare minChars:number
     declare maxResults:number
 
-    private field:Field|null = null
+    private field:TextField|null = null
     private list!:HTMLElement
     private results:EmojiEntry[] = []
     private index = 0
     private query = ''
     private range:{ start:number; end:number }|null = null
     private observer:MutationObserver|null = null
+    // bumped on every connect and disconnect, so a field that upgrades
+    // after this element has moved on is not attached
+    private lookup = 0
+    private awaited = new WeakSet<Element>()
 
     private uid = `emoji-search-${Math.random().toString(36).slice(2, 8)}`
 
@@ -163,10 +172,10 @@ export class EmojiInput extends Base {
         }
         if (!this.list.isConnected) this.append(this.list)
 
+        this.lookup++
         const forId = this.getAttribute('for')
         if (forId) {
-            const target = root.getElementById(forId)
-            if (target) this.attach(target as Field)
+            this.attachWhenReady(root.getElementById(forId))
         } else {
             this.attachSlotted()
             this.observer = new MutationObserver(() => {
@@ -177,16 +186,20 @@ export class EmojiInput extends Base {
     }
 
     disconnectedCallback ():void {
+        this.lookup++
         this.detach()
         this.observer?.disconnect()
     }
 
-    /** Hook up a textarea or text input. */
-    attach (field:Field):void {
+    /** Hook up a text field: a textarea, an input, or any element with
+     * the textarea selection API. */
+    attach (field:TextField):void {
         this.detach()
         this.field = field
-        field.addEventListener('input', this.onInput);
-        (field as HTMLElement).addEventListener('keydown', this.onKeydown)
+        field.addEventListener('input', this.onInput)
+        // capture phase, so a prevented key reaches the field's own
+        // handlers already marked defaultPrevented
+        field.addEventListener('keydown', this.onKeydown, true)
         field.addEventListener('blur', this.close)
         field.addEventListener('scroll', this.reposition)
         field.setAttribute('aria-autocomplete', 'list')
@@ -199,8 +212,8 @@ export class EmojiInput extends Base {
         const f = this.field
         this.close()
         f.removeAttribute('aria-autocomplete')
-        f.removeEventListener('input', this.onInput);
-        (f as HTMLElement).removeEventListener('keydown', this.onKeydown)
+        f.removeEventListener('input', this.onInput)
+        f.removeEventListener('keydown', this.onKeydown, true)
         f.removeEventListener('blur', this.close)
         f.removeEventListener('scroll', this.reposition)
         window.removeEventListener('resize', this.reposition)
@@ -222,11 +235,36 @@ export class EmojiInput extends Base {
 
     // -- private -------------------------------------------------------
 
+    /** The first descendant that is a text field, or that may become
+     * one when its custom element is defined. */
     private attachSlotted ():void {
-        const f = this.querySelector<Field>(
-            ':scope > textarea, :scope > input, textarea, input',
-        )
-        if (f) this.attach(f)
+        for (const el of this.querySelectorAll('*')) {
+            if (this.list.contains(el)) continue
+            if (this.attachWhenReady(el)) return
+        }
+    }
+
+    /**
+     * Attach el now if it is a text field and return true. If it is an
+     * undefined custom element, attach it once it upgrades, unless this
+     * element has found a field or reconnected by then.
+     */
+    private attachWhenReady (el:Element|null):boolean {
+        if (!el) return false
+        if (isTextField(el)) {
+            this.attach(el)
+            return true
+        }
+        if (el.matches(':defined') || this.awaited.has(el)) return false
+        this.awaited.add(el)
+        const lookup = this.lookup
+        whenTextField(el).then(field => {
+            this.awaited.delete(el)
+            if (!field || this.field) return
+            if (lookup !== this.lookup || !this.isConnected) return
+            this.attach(field)
+        })
+        return false
     }
 
     private onInput = ():void => {
@@ -295,15 +333,9 @@ export class EmojiInput extends Base {
         const r = this.range
         if (!f || !chosen || !r) return
 
-        const insert = `${chosen.emoji} `
-        f.setRangeText(insert, r.start, r.end, 'end')
         const query = this.query
         this.close()
-        f.dispatchEvent(new InputEvent('input', {
-            bubbles:true,
-            inputType:'insertText',
-            data:insert,
-        }))
+        insertText(f, `${chosen.emoji} `, r.start, r.end)
         this.dispatchEvent(new CustomEvent<EmojiSelectDetail>('emoji-select', {
             bubbles:true,
             composed:true,
@@ -402,7 +434,47 @@ declare global {
     }
 }
 
-function caretRect (field:Field, pos:number):CaretRect {
+/**
+ * The caret box in viewport coordinates. A textarea or input is
+ * measured with a mirror div at pos; any other text field from the
+ * document selection.
+ */
+function caretRect (field:TextField, pos:number):AnchorRect {
+    if (
+        field instanceof HTMLTextAreaElement ||
+        field instanceof HTMLInputElement
+    ) {
+        return mirrorCaretRect(field, pos)
+    }
+    return selectionCaretRect(field)
+}
+
+/**
+ * The box of the document selection's caret inside field. Where the
+ * collapsed range has no box (an empty line), or the selection is not
+ * inside field, the field's own box.
+ */
+function selectionCaretRect (field:HTMLElement):AnchorRect {
+    const sel = field.ownerDocument.getSelection()
+    if (sel?.rangeCount) {
+        const range = sel.getRangeAt(0)
+        if (field.contains(range.endContainer)) {
+            const caret = range.cloneRange()
+            caret.collapse(false)
+            const r = caret.getBoundingClientRect()
+            if (r.height > 0) {
+                return { top:r.top, left:r.left, height:r.height }
+            }
+        }
+    }
+    const box = field.getBoundingClientRect()
+    return { top:box.top, left:box.left, height:box.height }
+}
+
+function mirrorCaretRect (
+    field:HTMLTextAreaElement|HTMLInputElement,
+    pos:number,
+):AnchorRect {
     const isTextarea = field instanceof HTMLTextAreaElement
     const cs = getComputedStyle(field)
     const mirror = document.createElement('div')

@@ -12,19 +12,28 @@
 When someone types `:<text>`, open an emoji picker. Or trigger the emoji picker
 programmatically.
 
-* Wrap a `<textarea>`/`<input>`, or point at one with `for="id"`,
-  or call `.attach(input)`.
+* Works with a text field: a textarea, input, or any element with the
+  textarea selection API (`value`, `selectionStart`, `selectionEnd`,
+  `setSelectionRange()` and `setRangeText()`), such as a markdown area.
+* Wrap a text field, or point at one with `for="id"`, or call
+  `.attach(field)`. A custom element field that is defined after this
+  script loads is attached once it upgrades.
 * On input, it looks at the text by the caret for `:xx`
   (it is word-boundary aware, so `http://foo` doesn't trigger).
   Two chars minimum.
 * The list is a `<div popover="manual">`
-* Position comes from a mirror-div caret measurement, flipped above the caret
-  if there's no room below.
-* Up and down arrows cycle, Enter/Tab insert emoji + space via setRangeText,
-  Esc closes.
+* Position comes from a mirror-div caret measurement in a textarea or input,
+  and from the document selection in any other text field. It flips above
+  the caret if there's no room below.
+* Up and down arrows cycle, Enter/Tab insert emoji + space, Esc closes.
+  While the list is open these keys are handled in the capture phase and
+  prevented, so the field's own handling of the same key stands aside.
+* Inserting goes through `execCommand('insertText')`, so one undo takes
+  the emoji back to the typed `:query`. Where the browser refuses it,
+  `setRangeText()` is the fallback.
 * Mouse hover/click also work; pointerdown is prevented so the field keeps focus.
-* Fires emoji-select ({ emoji, query }) and a synthetic input event so
-  frameworks pick up the change.
+* Fires exactly one `input` event per inserted emoji, so frameworks pick up
+  the change, then `emoji-select` (`{ emoji, query }`).
 * no shadow DOM
 
 [See a live demo](https://nichoth.github.io/package-name/)
@@ -60,8 +69,10 @@ npm i -S @substrate-system/emoji-input
 
 ### Text Helper
 
-Use this with a `textarea` or `input` as a child, or give it a `for` attribute
-equal to the `id` attribute of a `textarea` or `input`.
+Use this with a text field (textarea, input, or any element with the
+textarea selection API) as a child, or give it a `for` attribute equal to
+the `id` attribute of a text field. Use `isTextField(el)` to check an
+element against the same contract.
 
 ```js
 import { EmojiInput } from '@substrate-system/emoji-input'
@@ -84,7 +95,9 @@ component for openening the picker.
 import { EmojiPicker } from '@substrate-system/emoji-input/picker'
 import { EmojiButton } from '@substrate-system/emoji-input/button'
 
-// note `id` attributes
+// note `id` attributes. `for` names any text field: a textarea, an
+// input, or any element with the textarea selection API. The chosen
+// emoji is inserted at its caret as one undoable edit.
 document.body.innerHTML += `
   <textarea id="message"></textarea>
 

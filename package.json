@@ -59,6 +59,7 @@
     "@emoji-mart/data": "^1.2.1"
   },
   "devDependencies": {
+    "@nichoth/microtask": "^0.0.6",
     "@preact/preset-vite": "^2.10.5",
     "@substrate-system/a11y": "^0.0.17",
     "@substrate-system/css-normalize": "^0.0.15",

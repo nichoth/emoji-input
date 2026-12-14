@@ -11,12 +11,15 @@ import {
 import { EmojiPicker } from '../src/picker.js'
 import { EmojiButton } from '../src/button.js'
 import { search } from '../src/search.js'
+import { type FixtureField, defineFixtureField } from './fixture-field.js'
+import './text-field.js'
 import packageJson from '../package.json'
 import buttonCss from '../src/button.css'
 import pickerCss from '../src/picker.css'
+import indexCss from '../src/index.css'
 
 const _style = document.createElement('style')
-_style.textContent = [buttonCss, pickerCss].join('\n')
+_style.textContent = [buttonCss, pickerCss, indexCss].join('\n')
 document.head.appendChild(_style)
 
 // -- Helpers ---------------------------------------------------
@@ -2686,6 +2689,194 @@ test('disconnectedCallback cleans up', t => {
     t.ok(!el.isOpen, 'no trigger after disconnect')
 })
 
+// -- Any text field --------------------------------------------
+
+defineFixtureField('fixture-field')
+
+test('text field: wrapped fixture opens and commits on Enter', t => {
+    const { el, field } = setupFixture()
+    typeInto(field, 'hello :pizza')
+    t.ok(el.isOpen, 'list opens for the fixture')
+    keydown(field, 'Enter')
+    t.ok(!el.isOpen, 'list closes after commit')
+    t.equal(field.value, 'hello 🍕 ', 'query range replaced')
+    el.remove()
+})
+
+test('text field: commit replaces only the query range', t => {
+    const { el, textarea } = setup(SMALL_SET)
+    textarea.value = 'hi :pizza there'
+    textarea.setSelectionRange(9, 9)
+    textarea.dispatchEvent(new InputEvent('input', { bubbles:true }))
+    keydown(textarea, 'Enter')
+    t.equal(textarea.value, 'hi 🍕  there', 'text after caret kept')
+    t.equal(textarea.selectionStart, 6, 'caret after the insert')
+    el.remove()
+})
+
+test('text field: one input event per commit', t => {
+    const { el:a, textarea } = setup(SMALL_SET)
+    const { el:b, field } = setupFixture()
+    for (const f of [textarea, field] as HTMLElement[]) {
+        if (f === textarea) simulateInput(textarea, ':pizza')
+        else typeInto(field, ':pizza')
+        let count = 0
+        f.addEventListener('input', () => count++)
+        keydown(f, 'Enter')
+        t.equal(count, 1, `one input event in ${f.localName}`)
+    }
+    a.remove()
+    b.remove()
+})
+
+test('text field: undo after commit restores the query', t => {
+    const { el, textarea } = setup(SMALL_SET)
+    textarea.focus()
+    simulateInput(textarea, 'hey :pizza')
+    keydown(textarea, 'Enter')
+    t.equal(textarea.value, 'hey 🍕 ', 'emoji inserted')
+    document.execCommand('undo')
+    t.equal(textarea.value, 'hey :pizza', 'one undo restores the query')
+    el.remove()
+})
+
+test('text field: fixture defined after connect is attached', async t => {
+    const el = document.createElement('emoji-input') as EmojiInput
+    const field = document.createElement('late-fixture-field')
+    el.appendChild(field)
+    document.body.appendChild(el)
+    t.equal(
+        field.getAttribute('aria-autocomplete'),
+        null,
+        'not attached before it is defined'
+    )
+    defineFixtureField('late-fixture-field')
+    await waitFor(() => field.hasAttribute('aria-autocomplete'))
+    t.equal(
+        field.getAttribute('aria-autocomplete'),
+        'list',
+        'attached once defined'
+    )
+    el.remove()
+})
+
+test('text field: for field defined after connect is attached', async t => {
+    const field = document.createElement('late-for-field')
+    field.id = 'late-for-field'
+    document.body.appendChild(field)
+    const el = document.createElement('emoji-input') as EmojiInput
+    el.setAttribute('for', field.id)
+    document.body.appendChild(el)
+    defineFixtureField('late-for-field')
+    await waitFor(() => field.hasAttribute('aria-autocomplete'))
+    t.equal(
+        field.getAttribute('aria-autocomplete'),
+        'list',
+        'attached once defined'
+    )
+    el.remove()
+    field.remove()
+})
+
+test('text field: for target that is not a text field is ignored', t => {
+    const div = document.createElement('div')
+    div.id = 'not-a-text-field'
+    document.body.appendChild(div)
+    const el = document.createElement('emoji-input') as EmojiInput
+    el.setAttribute('for', div.id)
+    document.body.appendChild(el)
+    t.equal(
+        div.getAttribute('aria-autocomplete'),
+        null,
+        'div is not attached'
+    )
+    el.remove()
+    div.remove()
+})
+
+test('text field: picker inserts at the fixture caret', t => {
+    const field = document.createElement('fixture-field') as FixtureField
+    field.id = 'picker-fixture-target'
+    document.body.appendChild(field)
+    field.value = 'hello world'
+    field.setSelectionRange(6, 6)
+
+    const picker = document.createElement('emoji-picker') as EmojiPicker
+    picker.setAttribute('for', field.id)
+    picker.emojis = [{
+        emoji:'🧈',
+        name:'butter',
+        keywords:['food'],
+        category:'people',
+    }]
+    document.body.appendChild(picker)
+    let inputs = 0
+    field.addEventListener('input', () => inputs++)
+    let detail:EmojiSelectDetail|null = null
+    picker.addEventListener('emoji-select', ev => {
+        detail = (ev as CustomEvent<EmojiSelectDetail>).detail
+    })
+    picker.open()
+    picker.querySelector<HTMLButtonElement>(
+        '[role="gridcell"] button'
+    )?.click()
+
+    t.equal(field.value, 'hello 🧈world', 'inserted at the caret')
+    t.equal(inputs, 1, 'one input event per selection')
+    t.equal(
+        (detail as EmojiSelectDetail|null)?.emoji.emoji,
+        '🧈',
+        'emoji-select names the emoji'
+    )
+    picker.remove()
+    field.remove()
+})
+
+test('text field: bubble Enter listener sees defaultPrevented', t => {
+    const textarea = document.createElement('textarea')
+    let prevented:boolean|null = null
+    textarea.addEventListener('keydown', ev => {
+        if (ev.key === 'Enter') prevented = ev.defaultPrevented
+    })
+    const el = document.createElement('emoji-input') as EmojiInput
+    el.appendChild(textarea)
+    document.body.appendChild(el)
+    el.emojis = SMALL_SET
+    simulateInput(textarea, ':pizza')
+    t.ok(el.isOpen, 'list is open')
+    keydown(textarea, 'Enter')
+    t.equal(prevented, true, 'field listener sees a prevented Enter')
+    el.remove()
+})
+
+test('text field: list opens near the fixture caret', t => {
+    const { el, field } = setupFixture()
+    Object.assign(field.style, {
+        position:'fixed',
+        top:'10px',
+        left:'10px',
+        width:'300px',
+        height:'200px',
+        padding:'0',
+        border:'0',
+        font:'16px/20px monospace',
+    })
+    typeInto(field, 'one\ntwo\n:pizza')
+    t.ok(el.isOpen, 'list is open')
+    const box = field.getBoundingClientRect()
+    const list = el.querySelector<HTMLElement>('[role="listbox"]')!
+    const pos = list.getBoundingClientRect()
+    t.ok(
+        pos.top >= box.top + 60 && pos.top <= box.top + 90,
+        'list top is just below the third line'
+    )
+    t.ok(
+        pos.left >= box.left && pos.left <= box.right,
+        'list left is inside the field'
+    )
+    el.remove()
+})
+
 test('all done', () => {
     // @ts-expect-error tests
     window.testsFinished = true
@@ -2701,6 +2892,23 @@ function setup (emojis?:EmojiEntry[]):{
     document.body.appendChild(el)
     if (emojis) el.emojis = emojis
     return { el, textarea }
+}
+
+function setupFixture ():{ el:EmojiInput; field:FixtureField } {
+    const el = document.createElement('emoji-input') as EmojiInput
+    const field = document.createElement('fixture-field') as FixtureField
+    el.appendChild(field)
+    document.body.appendChild(el)
+    el.emojis = SMALL_SET
+    return { el, field }
+}
+
+/** Focus a fixture field, set its text and caret, and fire input. */
+function typeInto (field:FixtureField, value:string):void {
+    field.focus()
+    field.value = value
+    field.setSelectionRange(value.length, value.length)
+    field.dispatchEvent(new InputEvent('input', { bubbles:true }))
 }
 
 function simulateInput (
