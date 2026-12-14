@@ -115,3 +115,19 @@
 - The host `onKeydown` dispatches by `event.target`: grid cells, search
   input, tabs, and tone radios each have separate handlers. New keyboard
   controls should follow this dispatch pattern.
+
+<!-- redeye:start -->
+## Agent skills
+
+### Issue tracker
+
+Issues are tracked as local markdown files under `.scratch/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default label vocabulary. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context layout. See `docs/agents/domain.md`.
+<!-- redeye:end -->
