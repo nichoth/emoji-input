@@ -1,0 +1,12 @@
+{
+    "tasks": [
+        {
+            "id": "is-text-field",
+            "goal": "Implement isTextField(el:Element|null|undefined):el is TextField in src/text-field.ts. Return false for null or undefined. Otherwise read the members through `el as unknown as Record<string, unknown>` and return true only when value is a string, selectionStart and selectionEnd are numbers, and setSelectionRange and setRangeText are functions. Do not use instanceof: the check is structural, so an email input (null selectionStart) fails and a custom element with these members passes. Change only the body of isTextField and leave the rest of the file as it is.",
+            "edit": "src/text-field.ts",
+            "context": ["test/text-field.ts"],
+            "check": "bash -o pipefail -c 'npx esbuild test/index.ts --bundle --loader:.css=text --log-level=warning | npx tapout -b chrome'",
+            "status": "done"
+        }
+    ]
+}

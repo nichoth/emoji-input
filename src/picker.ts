@@ -1,10 +1,10 @@
 import { DEFAULT_EMOJIS, type EmojiEntry } from './data.js'
 import { search } from './search.js'
 import { placePopover } from './placement.js'
+import { isTextField, insertText, type TextField } from './text-field.js'
 
 export { EmojiButton } from './button.js'
 
-type PickerField = HTMLTextAreaElement|HTMLInputElement
 type PickerCategory = {
     readonly id:string;
     readonly label:string;
@@ -376,14 +376,7 @@ export class EmojiPicker extends Base {
             const start = field.selectionStart
                 ?? field.value.length
             const end = field.selectionEnd ?? start
-            field.setRangeText(
-                emoji.emoji, start, end, 'end'
-            )
-            field.dispatchEvent(new InputEvent('input', {
-                bubbles:true,
-                inputType:'insertText',
-                data:emoji.emoji,
-            }))
+            insertText(field, emoji.emoji, start, end)
         }
         const isInline = this.hasAttribute('inline')
         if (!isInline) {
@@ -406,14 +399,13 @@ export class EmojiPicker extends Base {
         }))
     }
 
-    private get targetField ():PickerField|null {
+    /** The text field named by `for`, checked at selection time, by
+     * which point a custom element field has upgraded. */
+    private get targetField ():TextField|null {
         const id = this.getAttribute('for')
         if (!id) return null
         const field = document.getElementById(id)
-        return field instanceof HTMLTextAreaElement
-            || field instanceof HTMLInputElement
-            ? field
-            : null
+        return isTextField(field) ? field : null
     }
 
     private loadRecents ():void {
